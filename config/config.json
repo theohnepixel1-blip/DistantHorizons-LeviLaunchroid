@@ -1,0 +1,15 @@
+{
+    "version": 1,
+    "renderDistanceChunks": 512,
+    "maxLodChunks": 4096,
+    "nearClipChunks": 16,
+    "detailStartChunks": 24,
+    "detailDropOff": 2.0,
+    "maxDetailLevel": 7,
+    "baseTileChunks": 8,
+    "quality": 1,
+    "buildThreads": 3,
+    "maxUploadsPerUpdate": 2,
+    "fogBlend": true,
+    "frustumCulling": true
+}

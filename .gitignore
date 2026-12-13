@@ -1,0 +1,14 @@
+build/
+build-*/
+*.mcmod
+*.levipack
+*.zip
+.DS_Store
+__pycache__/
+
+# Generated on first configure
+third_party/stb/*.h
+resources/icon.png
+resources/textures/blocks/*.png
+docs/preview-small.png
+docs/preview.png

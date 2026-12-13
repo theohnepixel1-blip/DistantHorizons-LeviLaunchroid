@@ -1,0 +1,40 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Distant Horizons settings",
+    "type": "object",
+    "properties": {
+        "version": {"type": "integer", "readOnly": true},
+        "renderDistanceChunks": {
+            "type": "integer", "title": "LOD distance (chunks)", "minimum": 32, "maximum": 8192, "default": 512
+        },
+        "maxLodChunks": {
+            "type": "integer", "title": "Max LOD tiles", "minimum": 64, "maximum": 262144, "default": 4096
+        },
+        "nearClipChunks": {
+            "type": "integer", "title": "Vanilla radius skipped", "minimum": 2, "maximum": 64, "default": 16
+        },
+        "detailStartChunks": {
+            "type": "integer", "title": "Finest LOD start", "minimum": 2, "maximum": 256, "default": 24
+        },
+        "detailDropOff": {
+            "type": "number", "title": "Detail drop-off", "minimum": 1.15, "maximum": 4.0, "default": 2.0
+        },
+        "maxDetailLevel": {
+            "type": "integer", "title": "Quadtree levels", "minimum": 0, "maximum": 10, "default": 7
+        },
+        "baseTileChunks": {
+            "type": "integer", "title": "Level 0 tile size (chunks)", "minimum": 2, "maximum": 32, "default": 8
+        },
+        "quality": {
+            "type": "integer", "title": "Quality (0=low, 3=ultra)", "minimum": 0, "maximum": 3, "default": 1
+        },
+        "buildThreads": {
+            "type": "integer", "title": "Build threads (0=auto)", "minimum": 0, "maximum": 8, "default": 3
+        },
+        "maxUploadsPerUpdate": {
+            "type": "integer", "title": "Meshes uploaded per update", "minimum": 1, "maximum": 64, "default": 2
+        },
+        "fogBlend": {"type": "boolean", "title": "Blend into fog", "default": true},
+        "frustumCulling": {"type": "boolean", "title": "Frustum culling", "default": true}
+    }
+}
