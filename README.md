@@ -83,8 +83,8 @@ Useful options: `--distance` (chunks), `--chunks` (tile cap), `--quality`
 | `fogBlend` | true | Fade the LOD edge into fog in the renderer. |
 | `frustumCulling` | true | Skip tiles outside the camera frustum. |
 
-The Mod Menu labels are shorter: LOD distance, Max LOD tiles, Quality, Build
-threads, Fog, Culling, Self test and Check render target.
+The two action toggles run when turned on: **Run CPU self test** and
+**Check render target**.
 
 ## Install
 
@@ -92,7 +92,7 @@ threads, Fog, Culling, Self test and Check render target.
    from a passing build. It contains a `.mcmod` and the raw `.so`.
 2. Import the `.mcmod` in LeviLaunchroid and enable it.
 3. Start the world. Open the Mod Menu. The Distant Horizons page has the
-   settings and buttons. The HUD panel shows the current state.
+   settings and toggles. The HUD panel shows the current state.
 
 At this stage the mod does not add terrain. The HUD says `GPU: not attached`
 until the renderer port is finished.

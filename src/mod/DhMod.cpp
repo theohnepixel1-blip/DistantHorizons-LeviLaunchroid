@@ -38,6 +38,8 @@ char const* qualityName(int quality) {
     }
 }
 
+bool isOn(std::string_view value) { return value == "true" || value == "1"; }
+
 } // namespace
 
 class DhMod {
@@ -167,8 +169,10 @@ private:
                 .config("fog", "Blend into fog", pl::modmenu::ConfigType::Toggle, m_config.fogBlend ? "true" : "false")
                 .config("culling", "Frustum culling", pl::modmenu::ConfigType::Toggle,
                         m_config.frustumCulling ? "true" : "false")
-                .config("selfTest", "Run CPU self test", pl::modmenu::ConfigType::Button, "1")
-                .config("checkRenderer", "Check render target", pl::modmenu::ConfigType::Button, "1")
+                // Preloader 0.2.2 has no button config type. A toggle that acts
+                // only when it turns on is the supported way to run an action.
+                .config("selfTest", "Run CPU self test", pl::modmenu::ConfigType::Toggle, "false")
+                .config("checkRenderer", "Check render target", pl::modmenu::ConfigType::Toggle, "false")
                 .onConfigChanged([this](std::string_view, std::string_view key, std::string_view value) {
                     onSettingChanged(key, value);
                 })
@@ -209,19 +213,26 @@ private:
     }
 
     void onSettingChanged(std::string_view key, std::string_view value) {
+        if (key == "selfTest") {
+            if (isOn(value)) runSelfTest();
+            return;
+        }
+        if (key == "checkRenderer") {
+            if (isOn(value)) {
+                probeRenderer();
+                updateHud();
+            }
+            return;
+        }
+
         try {
             if (key == "renderDistance") m_config.renderDistanceChunks = std::stoi(std::string(value));
             else if (key == "maxLodChunks") m_config.maxLodChunks = std::stoi(std::string(value));
             else if (key == "quality") m_config.quality = static_cast<dh::Quality>(std::stoi(std::string(value)));
             else if (key == "threads") m_config.buildThreads = std::stoi(std::string(value));
-            else if (key == "fog") m_config.fogBlend = (value == "true" || value == "1");
-            else if (key == "culling") m_config.frustumCulling = (value == "true" || value == "1");
-            else if (key == "selfTest") runSelfTest();
-            else if (key == "checkRenderer") {
-                probeRenderer();
-                updateHud();
-                return;
-            } else return;
+            else if (key == "fog") m_config.fogBlend = isOn(value);
+            else if (key == "culling") m_config.frustumCulling = isOn(value);
+            else return;
         } catch (std::exception const&) {
             return;
         }

@@ -45,7 +45,7 @@ The first bytes in the file are `FF 83 07 D1 EE AB 00 FD ...`, which is the
 
 A detour changes the game's control flow. If the address is wrong, or the
 signature matches a different function with the same prologue, the game crashes
-before it can show an error. The mod only resolves the address when you press
+before it can show an error. The mod only resolves the address when you turn on
 **Check render target** and writes the result to logcat.
 
 When you add the renderer:

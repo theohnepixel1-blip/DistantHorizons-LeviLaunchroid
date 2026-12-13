@@ -53,7 +53,7 @@ distance is set very high.
 
 ## Measuring the core on a phone
 
-Press **Run CPU self test** in the Mod Menu. It builds a ring at the current
+Turn on **Run CPU self test** in the Mod Menu. It builds a ring at the current
 settings (capped to 384 chunks) and writes tiles, triangles and milliseconds to
 the HUD and logcat. This measures the CPU side only; it does not touch the GPU.
 
