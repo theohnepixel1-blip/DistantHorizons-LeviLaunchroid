@@ -55,6 +55,7 @@ public:
 
     bool load() {
         auto& self = getSelf();
+        self.getLogger().info("load: begin");
         std::error_code error;
         std::filesystem::create_directories(self.getConfigDir(), error);
 
@@ -64,16 +65,23 @@ public:
         const int loaded = m_atlas->loadDirectory(self.getResourceDir() / "textures" / "blocks");
         m_atlas->buildMips();
 
+        self.getLogger().info("load: config={} resources={}", self.getConfigDir().string(),
+                              self.getResourceDir().string());
         self.getLogger().info("Distant Horizons {} loaded: {} texture tiles ({} from resources), {} threads",
                               self.getVersion(), m_atlas->tileCount(), loaded, m_config.buildThreads);
         m_status = "ready (renderer hook not attached)";
+        self.getLogger().info("load: end");
         return true;
     }
 
     bool enable() {
+        getSelf().getLogger().info("enable: begin");
         registerSettings();
+        getSelf().getLogger().info("enable: settings={}", m_settingsRegistered);
         registerHud();
+        getSelf().getLogger().info("enable: hud={}", m_hudRegistered);
         updateHud();
+        getSelf().getLogger().info("enable: end");
         return true;
     }
 

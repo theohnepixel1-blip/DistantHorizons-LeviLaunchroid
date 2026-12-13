@@ -114,7 +114,7 @@ cmake -S . -B build-android -G Ninja \
 cmake --build build-android --target mcmod
 ```
 
-Output: `build-android/distant_horizons-0.1.1-arm64-v8a.mcmod`.
+Output: `build-android/distant_horizons-0.1.2-arm64-v8a.mcmod`.
 
 The CI workflow does the same build on every push.
 
