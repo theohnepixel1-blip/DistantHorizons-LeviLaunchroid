@@ -41,9 +41,9 @@ struct LodMesh {
     }
 };
 
-// Top faces are merged in runs, sides only exist where a neighbour is lower or
-// higher. Texture repeats are world-locked, so LOD cells of different sizes still
-// line up at their borders.
+// The surface is a smooth corner heightfield: two triangles per cell follow the
+// sampled slope, steep cells use the side texture, and short skirts hide the
+// seam where tiles of different levels meet. Texture repeats are world-locked.
 [[nodiscard]] LodMesh buildLodMesh(LodTile const& tile, IWorldSource const& world, BlockTable const& blocks,
                                    TextureAtlas const& atlas, LodConfig const& config);
 

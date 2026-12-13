@@ -21,8 +21,9 @@ Working now:
   LOD distance, maximum LOD tiles, quality, threads, fog and culling.
 - A quadtree selects LOD tiles. Tiles get bigger and keep fewer samples with
   distance, so the triangle count stays flat while the view reaches far away.
-- The mesher merges flat top faces, closes walls on both sides of a height step
-  and uses world-locked texture coordinates.
+- The mesher builds a smooth corner heightfield, uses side textures on steep
+  slopes, hides level seams with short skirts and uses world-locked texture
+  coordinates.
 - A 16x16 texture atlas with mipmaps ships with the mod, plus the option to
   override it from `resources/textures/blocks/*.png`.
 - Mesh building runs on worker threads with a near-first queue, cancellation and

@@ -19,8 +19,8 @@ The goal is a flat frame time, not the highest possible triangle count.
   meshing in the preview flow, and at selection time in the engine.
 - **Near clip.** The vanilla world already draws the nearest chunks. The LOD
   ring starts outside them.
-- **Greedy top faces.** Flat runs merge into one quad. A flat plain costs almost
-  nothing.
+- **Corner heightfield.** Two triangles per LOD cell follow the sampled slope;
+  there are no per-block walls. Short skirts hide level seams.
 - **Mip chain.** The atlas is averaged down to 1x1 per tile. At distance the
   renderer samples the tile average, so there is no shimmer.
 - **No allocations per frame.** The mesher allocates per tile on a worker
@@ -30,9 +30,9 @@ The goal is a flat frame time, not the highest possible triangle count.
 
 - A full ring rebuild after a long teleport. The queue spreads it over frames,
   but the near tiles arrive first.
-- Ultra quality at a 1024-chunk radius: the preview builds 105 tiles and about
-  245k triangles in about 285 ms on a desktop CPU. A phone is slower. Medium
-  quality is the default for a reason.
+- Ultra quality at a 512-chunk radius: the preview builds about 90 tiles and
+  about 260k triangles in about 200 ms on a desktop CPU. A phone is slower.
+  Medium quality is the default for a reason.
 - Water is a separate transparent pass. Keep it off on low-end devices until the
   renderer is stable.
 
