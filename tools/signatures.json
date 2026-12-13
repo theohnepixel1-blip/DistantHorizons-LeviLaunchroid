@@ -1,0 +1,27 @@
+{
+  "RenderLevel": {
+    "pattern": "? ? ? D1 ? ? ? FD ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? F9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 57 D0 3B D5 F3 03 00 AA",
+    "note": "LevelRenderer::renderLevel, called once per frame. Detour type: void(void* renderer, void* screenContext, void* view).",
+    "source": "BedrockTools (MIT), src/sdk/memory/Signatures.cpp"
+  },
+  "TessellatorBegin": {
+    "pattern": "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? 39 ? ? ? 39 08 01 09 2A",
+    "note": "Tessellator::begin for drawing custom world geometry.",
+    "source": "BedrockTools (MIT)"
+  },
+  "TessellatorColor": {
+    "pattern": "? ? ? 52 ? ? ? 39 04 01 27 1E 00 08 24 1E 21 08 24 1E 42 08 24 1E 63 08 24 1E 08 00 38 1E",
+    "note": "Tessellator::color.",
+    "source": "BedrockTools (MIT)"
+  },
+  "TessellatorVertex": {
+    "pattern": "? ? ? D1 ? ? ? FD ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 5B D0 3B D5 ? ? ? F9 ? ? ? F9 ? ? ? B9",
+    "note": "Tessellator::vertex.",
+    "source": "BedrockTools (MIT)"
+  },
+  "MeshHelpersRenderMeshImmediately2": {
+    "pattern": "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? D1 57 D0 3B D5 F6 03 00 AA E0 03 01 AA ? ? ? F9 F4 03 03 AA F5 03 02 AA",
+    "note": "MeshHelpers::renderMeshImmediately(ScreenContext&, Tessellator&, material, renderData).",
+    "source": "BedrockTools (MIT)"
+  }
+}
