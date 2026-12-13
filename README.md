@@ -4,10 +4,9 @@ A Distant Horizons style level-of-detail (LOD) engine for Minecraft Bedrock on
 Android, built as a [LeviLaunchroid](https://github.com/LiteLDev/LeviLaunchroid)
 native mod (`.so` + `.mcmod`).
 
-![Offline preview](docs/preview.jpg)
-
-*Offline render of the LOD core with the bundled textures. This is not an
-in-game screenshot.*
+The `core` CI job builds the LOD ring and renders an offline preview with the
+bundled textures. Download the `preview` artifact from the latest passing build.
+It is not an in-game screenshot.
 
 ## Status
 
