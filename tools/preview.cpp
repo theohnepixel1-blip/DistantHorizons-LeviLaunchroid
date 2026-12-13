@@ -2,320 +2,359 @@
 // Copyright (C) 2026 theohnepixel1-blip
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Offline preview: builds the real LOD tiles on the CPU and rasterizes them
-// into a PNG. This is a development tool, not the in-game renderer. It uses the
-// same mesher, atlas and quadtree as the mod so visual regressions show up here.
-#include "core/LodConfig.hpp"
+// Offline software renderer for the LOD core. It uses the same selection,
+// mesher and atlas as the Android mod, so the images show what the renderer
+// will draw once the game hook is wired.
+#include "core/BlockTable.hpp"
 #include "core/LodEngine.hpp"
+#include "core/TextureAtlas.hpp"
+#include "core/WorldSource.hpp"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
 
 #include <algorithm>
-#include <array>
+#include <chrono>
 #include <cmath>
-#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iostream>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <vector>
-
-#include <stb_image_write.h>
 
 namespace {
 
-constexpr int kWidth = 720;
-constexpr int kHeight = 405;
-constexpr float kFovY = 62.0f * 3.14159265f / 180.0f;
-constexpr float kNear = 0.5f;
-constexpr float kFar = 6000.0f;
-
-struct Target {
-    std::vector<std::uint8_t> color;
-    std::vector<float> depth;
-
-    Target() : color(static_cast<std::size_t>(kWidth) * kHeight * 3), depth(static_cast<std::size_t>(kWidth) * kHeight) {}
-};
-
-struct Projected {
+struct Options {
+    int width = 1280;
+    int height = 720;
+    int distance = 512;
+    int chunks = 4096;
+    int nearClip = 2;
+    int detailStart = 24;
+    dh::Quality quality = dh::Quality::Medium;
     float x = 0.0f;
-    float y = 0.0f;
     float z = 0.0f;
-    float w = 1.0f;
-    float u = 0.0f;
-    float v = 0.0f;
-    std::uint32_t color = 0xffffffffu;
-    std::uint16_t tile = 0;
-    std::uint8_t shade = 255;
+    float eyeHeight = 96.0f;
+    float yawDegrees = 28.0f;
+    float pitchDegrees = -9.0f;
+    float fovDegrees = 70.0f;
+    bool fog = true;
+    std::string textures;
+    std::string out = "preview.png";
 };
 
-struct Vec4 {
-    float x, y, z, w;
-};
-
-Vec4 mul(dh::Mat4 const& m, dh::Vec3 const& v, float w) {
-    return {m.m[0] * v.x + m.m[4] * v.y + m.m[8] * v.z + m.m[12] * w,
-            m.m[1] * v.x + m.m[5] * v.y + m.m[9] * v.z + m.m[13] * w,
-            m.m[2] * v.x + m.m[6] * v.y + m.m[10] * v.z + m.m[14] * w,
-            m.m[3] * v.x + m.m[7] * v.y + m.m[11] * v.z + m.m[15] * w};
+dh::Quality parseQuality(std::string const& value) {
+    if (value == "low") return dh::Quality::Low;
+    if (value == "high") return dh::Quality::High;
+    if (value == "ultra") return dh::Quality::Ultra;
+    return dh::Quality::Medium;
 }
 
-Projected project(dh::Mat4 const& viewProjection, dh::LodVertex const& vertex) {
-    const Vec4 clip = mul(viewProjection, {vertex.x, vertex.y, vertex.z}, 1.0f);
-    Projected out;
-    out.w = clip.w;
-    out.z = clip.w > 0.0001f ? clip.z / clip.w : -1.0f;
-    const float invW = std::fabs(clip.w) > 0.0001f ? 1.0f / clip.w : 0.0f;
-    out.x = clip.x * invW;
-    out.y = clip.y * invW;
-    out.u = vertex.u;
-    out.v = vertex.v;
-    out.color = vertex.color;
-    out.tile = vertex.tile;
-    out.shade = vertex.shade;
-    return out;
-}
-
-Projected lerp(Projected const& a, Projected const& b, float t) {
-    Projected out;
-    out.x = a.x + (b.x - a.x) * t;
-    out.y = a.y + (b.y - a.y) * t;
-    out.z = a.z + (b.z - a.z) * t;
-    out.w = a.w + (b.w - a.w) * t;
-    out.u = a.u + (b.u - a.u) * t;
-    out.v = a.v + (b.v - a.v) * t;
-    out.color = a.color;
-    out.tile = a.tile;
-    out.shade = a.shade;
-    return out;
-}
-
-void clipNear(std::array<Projected, 3> const& input, std::vector<Projected>& output) {
-    output.clear();
-    for (int i = 0; i < 3; ++i) {
-        Projected const& a = input[static_cast<std::size_t>(i)];
-        Projected const& b = input[static_cast<std::size_t>((i + 1) % 3)];
-        const bool aIn = a.z >= -1.0f && a.w > 0.0f;
-        const bool bIn = b.z >= -1.0f && b.w > 0.0f;
-        if (aIn) output.push_back(a);
-        if (aIn != bIn) {
-            const float dz = b.z - a.z;
-            const float t = std::fabs(dz) > 1e-6f ? (-1.0f - a.z) / dz : 0.0f;
-            output.push_back(lerp(a, b, t));
+bool parse(int argc, char** argv, Options& options) {
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        auto next = [&](const char* name) -> std::string {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "missing value for %s\n", name);
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (arg == "--width") options.width = std::stoi(next("--width"));
+        else if (arg == "--height") options.height = std::stoi(next("--height"));
+        else if (arg == "--distance") options.distance = std::stoi(next("--distance"));
+        else if (arg == "--chunks") options.chunks = std::stoi(next("--chunks"));
+        else if (arg == "--near-clip") options.nearClip = std::stoi(next("--near-clip"));
+        else if (arg == "--detail-start") options.detailStart = std::stoi(next("--detail-start"));
+        else if (arg == "--quality") options.quality = parseQuality(next("--quality"));
+        else if (arg == "--x") options.x = std::stof(next("--x"));
+        else if (arg == "--z") options.z = std::stof(next("--z"));
+        else if (arg == "--height-pos") options.eyeHeight = std::stof(next("--height-pos"));
+        else if (arg == "--yaw") options.yawDegrees = std::stof(next("--yaw"));
+        else if (arg == "--pitch") options.pitchDegrees = std::stof(next("--pitch"));
+        else if (arg == "--fov") options.fovDegrees = std::stof(next("--fov"));
+        else if (arg == "--textures") options.textures = next("--textures");
+        else if (arg == "--out") options.out = next("--out");
+        else if (arg == "--no-fog") options.fog = false;
+        else {
+            std::fprintf(stderr, "unknown option: %s\n", arg.c_str());
+            return false;
         }
     }
+    return options.width >= 64 && options.height >= 64;
 }
 
-void putPixel(Target& target, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, float depth) {
-    if (x < 0 || y < 0 || x >= kWidth || y >= kHeight) return;
-    const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
-    if (depth >= target.depth[i]) return;
-    target.depth[i] = depth;
-    target.color[i * 3 + 0] = r;
-    target.color[i * 3 + 1] = g;
-    target.color[i * 3 + 2] = b;
+struct ScreenVertex {
+    float sx = 0.0f;
+    float sy = 0.0f;
+    float depth = 0.0f;
+    float invW = 0.0f;
+    float u = 0.0f;
+    float v = 0.0f;
+    std::uint32_t color = 0;
+    int tile = 0;
+    float shade = 1.0f;
+};
+
+inline float fract(float v) { return v - std::floor(v); }
+
+dh::Rgba sampleAtlas(dh::TextureAtlas const& atlas, int tile, float u, float v, int mip) {
+    auto const* info = atlas.tile(tile);
+    if (!info) return {255, 0, 255, 255};
+
+    // At mip 3 and below a tile is only a few pixels wide and the global mip
+    // chain starts to blend neighbouring tiles. Use the tile's own average.
+    if (mip >= 3 || mip >= atlas.mipCount() - 1) return info->average;
+
+    const int size = atlas.mipSize(mip);
+    std::uint8_t const* pixels = atlas.mipData(mip);
+    if (!pixels) return info->average;
+
+    const float tileScale = static_cast<float>(dh::TextureAtlas::kTilePixels) *
+                            (static_cast<float>(size) / static_cast<float>(atlas.atlasSize()));
+    const float x0 = static_cast<float>(info->pixelX) * (static_cast<float>(size) / atlas.atlasSize());
+    const float y0 = static_cast<float>(info->pixelY) * (static_cast<float>(size) / atlas.atlasSize());
+    const float x = x0 + fract(u) * tileScale;
+    const float y = y0 + fract(v) * tileScale;
+
+    const int ix = std::clamp(static_cast<int>(x), 0, size - 1);
+    const int iy = std::clamp(static_cast<int>(y), 0, size - 1);
+    const std::size_t index = (static_cast<std::size_t>(iy) * size + ix) * 4;
+    return {pixels[index + 0], pixels[index + 1], pixels[index + 2], pixels[index + 3]};
 }
 
-void rasterize(Target& target, std::array<Projected, 3> const& clip, dh::TextureAtlas const& atlas,
-               float nearClipWorld) {
-    std::vector<Projected> polygon;
-    clipNear(clip, polygon);
-    if (polygon.size() < 3) return;
+void drawTriangle(std::vector<std::uint8_t>& colour, std::vector<float>& depth, int width, int height,
+                  ScreenVertex const& a, ScreenVertex const& b, ScreenVertex const& c, dh::TextureAtlas const& atlas,
+                  int mip, dh::Rgba fogColour, float fogStart, float fogEnd, bool transparentPass) {
+    const float area = (b.sx - a.sx) * (c.sy - a.sy) - (b.sy - a.sy) * (c.sx - a.sx);
+    if (std::fabs(area) < 0.6f) return;
 
-    const float worldWidth = 2.0f * nearClipWorld * std::tan(kFovY * 0.5f);
-    const float atlasScale = static_cast<float>(atlas.size());
+    int minX = static_cast<int>(std::floor(std::min({a.sx, b.sx, c.sx})));
+    int maxX = static_cast<int>(std::ceil(std::max({a.sx, b.sx, c.sx})));
+    int minY = static_cast<int>(std::floor(std::min({a.sy, b.sy, c.sy})));
+    int maxY = static_cast<int>(std::ceil(std::max({a.sy, b.sy, c.sy})));
+    minX = std::clamp(minX, 0, width - 1);
+    maxX = std::clamp(maxX, 0, width - 1);
+    minY = std::clamp(minY, 0, height - 1);
+    maxY = std::clamp(maxY, 0, height - 1);
 
-    for (std::size_t t = 1; t + 1 < polygon.size(); ++t) {
-        Projected const& p0 = polygon[0];
-        Projected const& p1 = polygon[t];
-        Projected const& p2 = polygon[t + 1];
-
-        float sx0 = (p0.x * 0.5f + 0.5f) * kWidth;
-        float sy0 = (1.0f - (p0.y * 0.5f + 0.5f)) * kHeight;
-        float sx1 = (p1.x * 0.5f + 0.5f) * kWidth;
-        float sy1 = (1.0f - (p1.y * 0.5f + 0.5f)) * kHeight;
-        float sx2 = (p2.x * 0.5f + 0.5f) * kWidth;
-        float sy2 = (1.0f - (p2.y * 0.5f + 0.5f)) * kHeight;
-
-        const float area = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0);
-        if (std::fabs(area) < 1e-5f) continue;
-
-        int minX = std::max(0, static_cast<int>(std::floor(std::min({sx0, sx1, sx2}))));
-        int maxX = std::min(kWidth - 1, static_cast<int>(std::ceil(std::max({sx0, sx1, sx2}))));
-        int minY = std::max(0, static_cast<int>(std::floor(std::min({sy0, sy1, sy2}))));
-        int maxY = std::min(kHeight - 1, static_cast<int>(std::ceil(std::max({sy0, sy1, sy2}))));
-        if (minX > maxX || minY > maxY) continue;
-
-        std::array<float, 9> uv{static_cast<float>(p0.tile), p0.u, p0.v, static_cast<float>(p1.tile), p1.u,
-                                p1.v, static_cast<float>(p2.tile), p2.u, p2.v};
-
-        for (int y = minY; y <= maxY; ++y) {
+    const float invArea = 1.0f / area;
+    for (int y = minY; y <= maxY; ++y) {
+        for (int x = minX; x <= maxX; ++x) {
+            const float px = static_cast<float>(x) + 0.5f;
             const float py = static_cast<float>(y) + 0.5f;
-            for (int x = minX; x <= maxX; ++x) {
-                const float px = static_cast<float>(x) + 0.5f;
-                const float w0 = ((sx1 - px) * (sy2 - py) - (sx2 - px) * (sy1 - py)) / area;
-                const float w1 = ((sx2 - px) * (sy0 - py) - (sx0 - px) * (sy2 - py)) / area;
-                const float w2 = 1.0f - w0 - w1;
-                if (w0 < -0.0001f || w1 < -0.0001f || w2 < -0.0001f) continue;
 
-                const float tileF = w0 * uv[0] + w1 * uv[3] + w2 * uv[6];
-                const float u = w0 * uv[1] + w1 * uv[4] + w2 * uv[7];
-                const float v = w0 * uv[2] + w1 * uv[5] + w2 * uv[8];
-                const float depth = w0 * p0.z + w1 * p1.z + w2 * p2.z;
+            const float w0 = ((b.sx - px) * (c.sy - py) - (b.sy - py) * (c.sx - px)) * invArea;
+            const float w1 = ((c.sx - px) * (a.sy - py) - (c.sy - py) * (a.sx - px)) * invArea;
+            const float w2 = 1.0f - w0 - w1;
+            if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
 
-                dh::AtlasTile const* tile = atlas.tile(static_cast<int>(std::lround(tileF)));
-                if (!tile) continue;
+            const float invW = a.invW * w0 + b.invW * w1 + c.invW * w2;
+            if (invW <= 0.0f) continue;
 
-                // One texture repeat per block. LOD cells span many blocks, so
-                // fract() tiles the atlas instead of stretching one texel strip.
-                const float bu = u - std::floor(u);
-                const float bv = v - std::floor(v);
-                const int tx = tile->pixelX + std::clamp(static_cast<int>(bu * dh::TextureAtlas::kTilePixels),
-                                                        0, dh::TextureAtlas::kTilePixels - 1);
-                const int ty = tile->pixelY + std::clamp(static_cast<int>(bv * dh::TextureAtlas::kTilePixels),
-                                                        0, dh::TextureAtlas::kTilePixels - 1);
-                const std::size_t ti = (static_cast<std::size_t>(ty) * atlas.size() + tx) * 4;
-                const std::uint8_t* texel = atlas.data() + ti;
+            const std::size_t di = static_cast<std::size_t>(y) * width + x;
+            if (!transparentPass) {
+                if (invW <= depth[di]) continue;
+                depth[di] = invW;
+            } else if (depth[di] > 0.0f && invW < depth[di]) {
+                continue;
+            }
 
-                const std::uint32_t color = p0.color;
-                const float texR = texel[0] / 255.0f;
-                const float texG = texel[1] / 255.0f;
-                const float texB = texel[2] / 255.0f;
-                const float tintR = static_cast<float>((color >> 24) & 0xFF) / 255.0f;
-                const float tintG = static_cast<float>((color >> 16) & 0xFF) / 255.0f;
-                const float tintB = static_cast<float>((color >> 8) & 0xFF) / 255.0f;
-                const float shade = p0.shade / 255.0f;
+            const float u = (a.u * a.invW * w0 + b.u * b.invW * w1 + c.u * c.invW * w2) / invW;
+            const float v = (a.v * a.invW * w0 + b.v * b.invW * w1 + c.v * c.invW * w2) / invW;
 
-                const float fog = std::clamp((p0.w - nearClipWorld) / (kFar - nearClipWorld), 0.0f, 1.0f);
-                const float fogAmount = std::pow(fog, 0.55f) * 0.92f;
-                const float r = texR * tintR * shade * (1.0f - fogAmount) + 0.56f * fogAmount;
-                const float g = texG * tintG * shade * (1.0f - fogAmount) + 0.72f * fogAmount;
-                const float b = texB * tintB * shade * (1.0f - fogAmount) + 0.93f * fogAmount;
+            dh::Rgba texel = sampleAtlas(atlas, a.tile, u, v, mip);
+            const float shade = (a.shade * w0 + b.shade * w1 + c.shade * w2);
+            float r = texel.r * shade;
+            float g = texel.g * shade;
+            float bl = texel.b * shade;
 
-                const float sizeWorld = (2.0f * std::tan(kFovY * 0.5f)) / kHeight * p0.w;
-                const float coverage = std::clamp((sizeWorld / worldWidth) * atlasScale * 0.85f, 0.0f, 1.0f);
+            std::uint8_t* dst = &colour[di * 3];
+            if (transparentPass) {
+                const float alpha = static_cast<float>(texel.a) / 255.0f * 0.85f;
+                dst[0] = static_cast<std::uint8_t>(std::clamp(r * alpha + dst[0] * (1.0f - alpha), 0.0f, 255.0f));
+                dst[1] = static_cast<std::uint8_t>(std::clamp(g * alpha + dst[1] * (1.0f - alpha), 0.0f, 255.0f));
+                dst[2] = static_cast<std::uint8_t>(std::clamp(bl * alpha + dst[2] * (1.0f - alpha), 0.0f, 255.0f));
+            } else {
+                dst[0] = static_cast<std::uint8_t>(std::clamp(r, 0.0f, 255.0f));
+                dst[1] = static_cast<std::uint8_t>(std::clamp(g, 0.0f, 255.0f));
+                dst[2] = static_cast<std::uint8_t>(std::clamp(bl, 0.0f, 255.0f));
+            }
 
-                const auto toByte = [](float value) {
-                    return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f);
-                };
-
-                std::uint8_t outR = texel[0];
-                std::uint8_t outG = texel[1];
-                std::uint8_t outB = texel[2];
-                if (coverage < 0.999f) {
-                    outR = toByte(texel[0] / 255.0f * (1.0f - coverage) + r * coverage);
-                    outG = toByte(texel[1] / 255.0f * (1.0f - coverage) + g * coverage);
-                    outB = toByte(texel[2] / 255.0f * (1.0f - coverage) + b * coverage);
-                }
-                putPixel(target, x, y, outR, outG, outB, depth);
+            if (transparentPass) {
+                // Fog the water edge too.
+                const float fogT = std::clamp((1.0f / invW - fogStart) / (fogEnd - fogStart), 0.0f, 1.0f);
+                dst[0] = static_cast<std::uint8_t>(dh::lerpf(dst[0], fogColour.r, fogT * 0.85f));
+                dst[1] = static_cast<std::uint8_t>(dh::lerpf(dst[1], fogColour.g, fogT * 0.85f));
+                dst[2] = static_cast<std::uint8_t>(dh::lerpf(dst[2], fogColour.b, fogT * 0.85f));
             }
         }
     }
 }
 
-void drawSky(Target& target) {
-    for (int y = 0; y < kHeight; ++y) {
-        const float t = static_cast<float>(y) / kHeight;
-        const float horizon = std::clamp(1.0f - std::fabs(t - 0.42f) * 3.4f, 0.0f, 1.0f);
-        for (int x = 0; x < kWidth; ++x) {
-            const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
-            target.depth[i] = 1.0f;
-            const float r = 0.28f + 0.26f * horizon;
-            const float g = 0.52f + 0.24f * horizon;
-            const float b = 0.78f + 0.12f * horizon;
-            target.color[i * 3 + 0] = static_cast<std::uint8_t>(std::clamp(r, 0.0f, 1.0f) * 255.0f);
-            target.color[i * 3 + 1] = static_cast<std::uint8_t>(std::clamp(g, 0.0f, 1.0f) * 255.0f);
-            target.color[i * 3 + 2] = static_cast<std::uint8_t>(std::clamp(b, 0.0f, 1.0f) * 255.0f);
-        }
-    }
-}
-
-void drawMesh(Target& target, dh::Mat4 const& vp, dh::LodMesh const& mesh, dh::TextureAtlas const& atlas,
-              float nearClipWorld) {
-    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        std::array<Projected, 3> triangle;
-        for (int k = 0; k < 3; ++k) {
-            triangle[static_cast<std::size_t>(k)] = project(vp, mesh.vertices[mesh.indices[i + k]]);
-        }
-        rasterize(target, triangle, atlas, nearClipWorld);
-    }
-}
-
-std::unique_ptr<dh::IWorldSource> makeWorld(std::uint32_t seed) {
-    return std::make_unique<dh::SyntheticWorld>(seed);
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string output = "preview.png";
-    int chunks = 0;
-    int quality = -1;
-    float detailStart = -1.0f;
-    float nearClipChunks = -1.0f;
-    std::uint32_t seed = 1337;
-    bool stats = false;
+    Options options;
+    if (!parse(argc, argv, options)) return 2;
 
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view arg = argv[i];
-        auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
-        if (arg == "-o" || arg == "--output") output = next();
-        else if (arg == "-c" || arg == "--chunks") chunks = std::atoi(next().c_str());
-        else if (arg == "-q" || arg == "--quality") quality = std::atoi(next().c_str());
-        else if (arg == "-s" || arg == "--seed") seed = static_cast<std::uint32_t>(std::strtoul(next().c_str(), nullptr, 10));
-        else if (arg == "--detail-start") detailStart = static_cast<float>(std::atof(next().c_str()));
-        else if (arg == "--near-clip") nearClipChunks = static_cast<float>(std::atof(next().c_str()));
-        else if (arg == "--stats") stats = true;
-        else if (arg == "-h" || arg == "--help") {
-            std::cout << "usage: dh_preview [-o out.png] [-c chunks] [-q 0..3] [--detail-start n] "
-                         "[--near-clip n] [--seed n] [--stats]\n";
-            return 0;
-        }
+    auto atlas = std::make_shared<dh::TextureAtlas>(dh::TextureAtlas::makeDefault());
+    if (!options.textures.empty()) {
+        const int loaded = atlas->loadDirectory(options.textures);
+        atlas->buildMips();
+        std::printf("textures: %d png tiles loaded from %s\n", loaded, options.textures.c_str());
     }
+    auto blocks = std::make_shared<dh::BlockTable>(dh::BlockTable::make(*atlas));
+    auto world = std::make_shared<dh::SyntheticWorld>();
 
     dh::LodConfig config;
-    if (chunks > 0) config.renderDistanceChunks = chunks;
-    if (quality >= 0) config.quality = static_cast<dh::Quality>(std::clamp(quality, 0, 3));
-    if (detailStart > 0.0f) config.detailStartChunks = static_cast<int>(detailStart);
-    if (nearClipChunks >= 0.0f) config.nearClipChunks = static_cast<int>(nearClipChunks);
+    config.renderDistanceChunks = options.distance;
+    config.maxLodChunks = options.chunks;
+    config.nearClipChunks = options.nearClip;
+    config.detailStartChunks = options.detailStart;
+    config.quality = options.quality;
+    config.fogBlend = options.fog;
     config.sanitize();
 
-    auto world = makeWorld(seed);
-    auto atlas = std::make_shared<dh::TextureAtlas>(dh::TextureAtlas::makeDefault());
-    auto blocks = std::make_shared<dh::BlockTable>(dh::BlockTable::make(*atlas));
+    const float yaw = options.yawDegrees * dh::kPi / 180.0f;
+    const float pitch = options.pitchDegrees * dh::kPi / 180.0f;
+    const dh::Vec3 eye{options.x, options.eyeHeight, options.z};
+    const dh::Vec3 forward{std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                           -std::cos(yaw) * std::cos(pitch)};
+
+    const float aspect = static_cast<float>(options.width) / static_cast<float>(options.height);
+    const dh::Mat4 projection = dh::Mat4::perspective(options.fovDegrees * dh::kPi / 180.0f, aspect, 1.0f,
+                                                      static_cast<float>(options.distance) * 16.0f * 2.2f);
+    const dh::Mat4 view = dh::Mat4::lookAt(eye, eye + forward, {0.0f, 1.0f, 0.0f});
+    const dh::Mat4 viewProjection = projection * view;
+    const dh::Frustum frustum = dh::Frustum::fromMatrix(viewProjection);
 
     dh::LodEngine engine;
     engine.setAssets(atlas, blocks);
-    engine.setWorld(std::shared_ptr<dh::IWorldSource const>(std::move(world)));
+    engine.setWorld(world);
     engine.setConfig(config);
     engine.setSynchronous(true);
 
-    const float sea = 62.0f;
-    const dh::Vec3 camera{0.0f, sea + 26.0f, 0.0f};
-    const dh::Vec3 forward{0.62f, -0.18f, 0.76f};
-    engine.update(camera, nullptr, true);
+    const auto buildStart = std::chrono::steady_clock::now();
+    engine.update(eye, &frustum, true);
+    const double buildMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count();
 
-    const auto eye = camera;
-    const dh::Mat4 view = dh::lookAt(eye, {eye.x + forward.x, eye.y + forward.y, eye.z + forward.z}, {0, 1, 0});
-    const dh::Mat4 vp = dh::perspective(kFovY, static_cast<float>(kWidth) / kHeight, kNear, kFar) * view;
+    const dh::LodStats stats = engine.stats();
+    std::printf("tiles=%d ready=%d culled=%d startLevel=%d vertices=%zu triangles=%zu build=%.1fms\n",
+                stats.selectedTiles, stats.readyTiles, stats.culledTiles, stats.startLevel, stats.vertices,
+                stats.triangles, buildMs);
 
-    Target target;
-    drawSky(target);
+    const int width = options.width;
+    const int height = options.height;
+    std::vector<std::uint8_t> colour(static_cast<std::size_t>(width) * height * 3);
+    std::vector<float> depth(static_cast<std::size_t>(width) * height, 0.0f);
 
-    dh::LodStats total;
-    for (auto const& [key, mesh] : engine.meshes()) {
-        (void)key;
-        total.vertices += mesh.vertices.size();
-        total.triangles += mesh.triangleCount();
-        drawMesh(target, vp, mesh, *atlas, static_cast<float>(config.nearClipChunks) * 16.0f);
+    // Sky: darker at the top, warm haze at the horizon.
+    for (int y = 0; y < height; ++y) {
+        const float t = static_cast<float>(y) / static_cast<float>(height - 1);
+        const float r = dh::lerpf(88.0f, 198.0f, std::pow(t, 1.7f));
+        const float g = dh::lerpf(132.0f, 214.0f, std::pow(t, 1.5f));
+        const float b = dh::lerpf(196.0f, 232.0f, std::pow(t, 1.2f));
+        for (int x = 0; x < width; ++x) {
+            std::uint8_t* dst = &colour[(static_cast<std::size_t>(y) * width + x) * 3];
+            dst[0] = static_cast<std::uint8_t>(r);
+            dst[1] = static_cast<std::uint8_t>(g);
+            dst[2] = static_cast<std::uint8_t>(b);
+        }
     }
 
-    stbi_write_png(output.c_str(), kWidth, kHeight, 3, target.color.data(), kWidth * 3);
-    if (stats) {
-        std::cout << "tiles=" << engine.meshes().size() << " triangles=" << total.triangles
-                  << " vertices=" << total.vertices << " selection_ms=" << engine.stats().lastSelectionMs << "\n";
+    const dh::Rgba fogColour{198, 214, 232, 255};
+    const float fogEnd = static_cast<float>(options.distance) * 16.0f;
+    const float fogStart = fogEnd * 0.62f;
+
+    const auto renderStart = std::chrono::steady_clock::now();
+    std::size_t drawnTriangles = 0;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool transparentPass = pass == 1;
+        for (auto const& [key, mesh] : engine.meshMap()) {
+            (void)key;
+            const float distance = std::sqrt(mesh.bounds.distanceSqXZ(eye));
+            int mip = 0;
+            if (distance > 40.0f) mip = 1;
+            if (distance > 110.0f) mip = 2;
+            if (distance > 260.0f) mip = 3;
+            if (distance > 560.0f) mip = 4;
+
+            for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                dh::LodVertex const* vertices[3] = {
+                    &mesh.vertices[mesh.indices[i]],
+                    &mesh.vertices[mesh.indices[i + 1]],
+                    &mesh.vertices[mesh.indices[i + 2]],
+                };
+
+                const std::uint32_t packed = vertices[0]->color;
+                const bool water = ((packed >> 24) & 0xffu) < 250u;
+                if (water != transparentPass) continue;
+
+                ScreenVertex screen[3];
+                bool valid = true;
+                float centroidDistance = 0.0f;
+                for (int k = 0; k < 3; ++k) {
+                    const dh::Vec3 position{vertices[k]->x, vertices[k]->y, vertices[k]->z};
+                    float w = 0.0f;
+                    const dh::Vec3 clip = viewProjection.transformPoint(position, w);
+                    if (w <= 0.05f) {
+                        valid = false;
+                        break;
+                    }
+                    const float invW = 1.0f / w;
+                    screen[k].sx = (clip.x * invW * 0.5f + 0.5f) * static_cast<float>(width - 1);
+                    screen[k].sy = (1.0f - (clip.y * invW * 0.5f + 0.5f)) * static_cast<float>(height - 1);
+                    screen[k].depth = invW;
+                    screen[k].invW = invW;
+                    screen[k].u = vertices[k]->u;
+                    screen[k].v = vertices[k]->v;
+                    screen[k].color = packed;
+                    screen[k].tile = vertices[k]->tile;
+                    screen[k].shade = static_cast<float>(vertices[k]->shade) / 255.0f;
+                    centroidDistance += distance;
+                }
+                if (!valid) continue;
+                centroidDistance /= 3.0f;
+
+                if (screen[0].sx < -4000.0f || screen[0].sx > static_cast<float>(width) + 4000.0f) continue;
+                if (screen[0].sy < -4000.0f || screen[0].sy > static_cast<float>(height) + 4000.0f) continue;
+
+                drawTriangle(colour, depth, width, height, screen[0], screen[1], screen[2], *atlas, mip,
+                             fogColour, fogStart, fogEnd, transparentPass);
+                ++drawnTriangles;
+            }
+        }
     }
-    std::cout << "wrote " << output << " (" << kWidth << "x" << kHeight << ")\n";
+
+    // Distance fog on opaque pixels, so the LOD edge melts into the sky.
+    if (options.fog) {
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const std::size_t di = static_cast<std::size_t>(y) * width + x;
+                if (depth[di] <= 0.0f) continue;
+                const float worldDistance = 1.0f / depth[di];
+                const float fogT = std::clamp((worldDistance - fogStart) / (fogEnd - fogStart), 0.0f, 1.0f);
+                if (fogT <= 0.0f) continue;
+                std::uint8_t* dst = &colour[di * 3];
+                dst[0] = static_cast<std::uint8_t>(dh::lerpf(dst[0], fogColour.r, fogT));
+                dst[1] = static_cast<std::uint8_t>(dh::lerpf(dst[1], fogColour.g, fogT));
+                dst[2] = static_cast<std::uint8_t>(dh::lerpf(dst[2], fogColour.b, fogT));
+            }
+        }
+    }
+
+    const double renderMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStart).count();
+
+    if (!stbi_write_png(options.out.c_str(), width, height, 3, colour.data(), width * 3)) {
+        std::fprintf(stderr, "could not write %s\n", options.out.c_str());
+        return 1;
+    }
+
+    std::printf("drew %zu triangles in %.1fms -> %s\n", drawnTriangles, renderMs, options.out.c_str());
     return 0;
 }
