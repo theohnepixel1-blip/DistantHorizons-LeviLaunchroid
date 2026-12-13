@@ -7,10 +7,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# The launcher requires manifest "name" to be a folder name: letters, digits,
+# '.', '_' or '-', starting with a letter or digit. Use MOD_ID for it.
 set(MOD_ID "distant_horizons" CACHE STRING "LeviLauncher mod package directory name")
-set(MOD_NAME "Distant Horizons" CACHE STRING "Display name")
+if(NOT MOD_ID MATCHES "^[A-Za-z0-9][A-Za-z0-9._-]*$")
+    message(FATAL_ERROR "MOD_ID must be a folder name (letters, digits, '.', '_' or '-', starting with a letter or digit): ${MOD_ID}")
+endif()
 set(MOD_AUTHOR "theohnepixel1-blip" CACHE STRING "Author")
-set(MOD_VERSION "0.1.0" CACHE STRING "Mod version")
+set(MOD_VERSION "0.1.1" CACHE STRING "Mod version" FORCE)
 set(MOD_LIBRARY_NAME "distanthorizons" CACHE STRING "Library name without lib prefix or .so suffix")
 set(MOD_MINECRAFT_VERSIONS "[\"1.26.*\"]" CACHE STRING "JSON array for manifest minecraft_versions")
 

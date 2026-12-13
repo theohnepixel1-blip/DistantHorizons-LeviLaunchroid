@@ -98,6 +98,9 @@ The two action toggles run when turned on: **Run CPU self test** and
 At this stage the mod does not add terrain. The HUD says `GPU: not attached`
 until the renderer port is finished.
 
+Do not load the raw `.so` by itself. The package supplies the config and the
+textures. A raw `.so` loads with 0 textures and 0 threads.
+
 ## Build the Android mod
 
 Requirements: Android NDK r28c, CMake 3.22+, Ninja, Python 3 (for assets).
@@ -111,7 +114,7 @@ cmake -S . -B build-android -G Ninja \
 cmake --build build-android --target mcmod
 ```
 
-Output: `build-android/distant_horizons-0.1.0-arm64-v8a.mcmod`.
+Output: `build-android/distant_horizons-0.1.1-arm64-v8a.mcmod`.
 
 The CI workflow does the same build on every push.
 
